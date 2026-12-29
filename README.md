@@ -1,15 +1,14 @@
-# Monthly Savings Tracker
+# GallaPette
 
-An offline-capable desktop Progressive Web App (PWA) for logging daily savings and expenses via a calendar, hosted on GitHub Pages.
+An offline-capable desktop Progressive Web App (PWA) for tracking daily Credit and Debit transactions across Online and Cash modes, hosted on GitHub Pages.
 
 ## Features
-- Calendar-based saving and expense entries with day-level net totals
-- Cumulative all-time balance and balance till the selected date
-- Required descriptions on expenses and optional notes on savings
+- Calendar view with today highlighted in green, past dates in grey (view-only), and upcoming dates locked
+- Strictly editable on today's date only; previous dates show read-only history
+- Credit / Debit transaction logging with Online / Cash payment modes and balance split
+- Local timestamps on every transaction and CSV export
 - Themes: Auto (Windows), Auto (Day/Night 6 AM–6 PM), Light, Dark, Forest, Midnight, Sunset
-- Monthly saving goal progress bar, Compact Mode, search/filter ledger, edit + Undo delete
-- Offline caching via Service Worker, JSON backup/restore, and CSV export
+- Monthly goal tracker, Compact Mode, search/type/mode filters, JSON backup/restore
 
 ## Local Preview
-Opening `index.html` via `file://` skips Service Worker registration. To test locally:
-`python -m http.server 8000` and open `http://localhost:8000` in Microsoft Edge.
+Run `python -m http.server 8000` inside this folder and open `http://localhost:8000` in Microsoft Edge.

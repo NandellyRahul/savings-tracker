@@ -1,4 +1,4 @@
-const CACHE_NAME = 'savings-tracker-v1';
+const CACHE_NAME = 'gallapette-v2';
 const CORE_ASSETS = [
   './',
   './index.html',

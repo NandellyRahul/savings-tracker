@@ -5,7 +5,7 @@
   const STORAGE_SETTINGS_KEY = 'mst_settings_v1';
 
   const THEME_META_COLORS = {
-    light: '#2563eb',
+    light: '#16a34a',
     dark: '#0f172a',
     forest: '#1f6f4a',
     midnight: '#080d1a',
@@ -15,11 +15,10 @@
   const DEFAULT_SETTINGS = {
     theme: 'auto-system',
     currency: '₹',
-    monthlyGoal: 0,
     compact: false
   };
 
-  // ===== Helpers =====
+  // ===== Date & Formatting Helpers =====
   function toDateKey(date) {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -27,9 +26,19 @@
     return `${y}-${m}-${d}`;
   }
 
+  function getTodayKey() {
+    return toDateKey(new Date());
+  }
+
   function parseDateKey(key) {
     const [y, m, d] = key.split('-').map(Number);
     return new Date(y, m - 1, d);
+  }
+
+  function isValidDateKey(val) {
+    if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+    const dt = parseDateKey(val);
+    return toDateKey(dt) === val;
   }
 
   function toCents(amount) {
@@ -45,12 +54,6 @@
       return window.crypto.randomUUID();
     }
     return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  }
-
-  function isValidDateKey(val) {
-    if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
-    const dt = parseDateKey(val);
-    return toDateKey(dt) === val;
   }
 
   function getLocale(currency) {
@@ -95,6 +98,21 @@
     return dt.toLocaleDateString('en-IN', options);
   }
 
+  function formatTimestamp(ms) {
+    if (!Number.isFinite(Number(ms)) || Number(ms) <= 0) {
+      return 'Time not recorded';
+    }
+    return new Date(Number(ms)).toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    });
+  }
+
   function formatMonthYear(year, monthIndex) {
     return new Date(year, monthIndex, 1).toLocaleDateString('en-IN', {
       month: 'long',
@@ -114,13 +132,85 @@
     return `"${str.replace(/"/g, '""')}"`;
   }
 
+  function sanitizeAmountInput(input) {
+    const start = input.selectionStart;
+    const before = input.value;
+    const sanitize = (str) => {
+      const cleaned = str.replace(/[^0-9.]/g, '');
+      const dotIndex = cleaned.indexOf('.');
+      if (dotIndex === -1) return cleaned;
+      const intPart = cleaned.slice(0, dotIndex);
+      const decPart = cleaned.slice(dotIndex + 1).replace(/\./g, '').slice(0, 2);
+      return `${intPart}.${decPart}`;
+    };
+
+    const after = sanitize(before);
+    if (after !== before) {
+      input.value = after;
+      if (typeof start === 'number') {
+        const newPos = sanitize(before.slice(0, start)).length;
+        input.setSelectionRange(newPos, newPos);
+      }
+    }
+  }
+
+  function normalizeType(rawType) {
+    if (rawType === 'credit' || rawType === 'saving') return 'credit';
+    if (rawType === 'debit' || rawType === 'expense') return 'debit';
+    return null;
+  }
+
+  function normalizeMode(rawMode) {
+    if (rawMode === 'online' || rawMode === 'cash') return rawMode;
+    return 'untagged';
+  }
+
+  function normalizeEntry(item) {
+    if (!item || typeof item !== 'object') return null;
+    if (!isValidDateKey(item.date)) return null;
+    const type = normalizeType(item.type);
+    const amountNum = Number(item.amount);
+    if (!type || !Number.isFinite(amountNum) || amountNum <= 0) return null;
+
+    const descriptionRaw = typeof item.description === 'string' ? item.description.trim() : '';
+    const mode = normalizeMode(item.mode);
+    const createdAt = Number.isFinite(Number(item.createdAt)) && Number(item.createdAt) > 0
+      ? Number(item.createdAt)
+      : null;
+    const updatedAt = Number.isFinite(Number(item.updatedAt)) && Number(item.updatedAt) > 0
+      ? Number(item.updatedAt)
+      : null;
+
+    return {
+      id: typeof item.id === 'string' && item.id ? item.id : generateId(),
+      date: item.date,
+      type,
+      mode,
+      amount: fromCents(toCents(amountNum)),
+      description: descriptionRaw.slice(0, 120) || (type === 'credit' ? 'Credit' : 'Debit'),
+      createdAt,
+      updatedAt
+    };
+  }
+
+  function labelForType(type) {
+    return type === 'credit' ? 'Credit' : 'Debit';
+  }
+
+  function labelForMode(mode) {
+    if (mode === 'online') return 'Online';
+    if (mode === 'cash') return 'Cash';
+    return 'Untagged';
+  }
+
   // ===== Storage =====
   function loadEntries() {
     try {
       const raw = localStorage.getItem(STORAGE_ENTRIES_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter(validateEntry) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(normalizeEntry).filter(Boolean);
     } catch {
       return [];
     }
@@ -142,9 +232,6 @@
       return {
         theme: typeof parsed.theme === 'string' ? parsed.theme : DEFAULT_SETTINGS.theme,
         currency: ['₹', '$', '€', '£'].includes(parsed.currency) ? parsed.currency : DEFAULT_SETTINGS.currency,
-        monthlyGoal: Number.isFinite(Number(parsed.monthlyGoal)) && Number(parsed.monthlyGoal) >= 0
-          ? Number(parsed.monthlyGoal)
-          : 0,
         compact: Boolean(parsed.compact)
       };
     } catch {
@@ -160,29 +247,18 @@
     }
   }
 
-  function validateEntry(item) {
-    return (
-      item &&
-      typeof item === 'object' &&
-      isValidDateKey(item.date) &&
-      (item.type === 'saving' || item.type === 'expense') &&
-      Number.isFinite(Number(item.amount)) &&
-      Number(item.amount) > 0 &&
-      typeof item.description === 'string'
-    );
-  }
-
   // ===== State =====
-  const today = new Date();
-  const todayKey = toDateKey(today);
+  const bootNow = new Date();
+  let lastKnownToday = toDateKey(bootNow);
 
   const state = {
     entries: loadEntries(),
     settings: loadSettings(),
-    viewYear: today.getFullYear(),
-    viewMonth: today.getMonth(),
-    selectedDate: todayKey,
-    entryType: 'saving',
+    viewYear: bootNow.getFullYear(),
+    viewMonth: bootNow.getMonth(),
+    selectedDate: lastKnownToday,
+    entryType: 'credit',
+    entryMode: 'online',
     editingId: null,
     lastDeleted: null
   };
@@ -196,15 +272,15 @@
     settingsBtn: document.getElementById('settingsBtn'),
 
     allTimeTotal: document.getElementById('allTimeTotal'),
+    onlineBalanceChip: document.getElementById('onlineBalanceChip'),
+    cashBalanceChip: document.getElementById('cashBalanceChip'),
+    untaggedBalanceChip: document.getElementById('untaggedBalanceChip'),
     tillDateLabel: document.getElementById('tillDateLabel'),
-    savingDaysBadge: document.getElementById('savingDaysBadge'),
-    monthLabelSaved: document.getElementById('monthLabelSaved'),
-    monthSaved: document.getElementById('monthSaved'),
-    monthLabelSpent: document.getElementById('monthLabelSpent'),
-    monthSpent: document.getElementById('monthSpent'),
-    editGoalBtn: document.getElementById('editGoalBtn'),
-    goalText: document.getElementById('goalText'),
-    goalProgressBar: document.getElementById('goalProgressBar'),
+    activeDaysBadge: document.getElementById('activeDaysBadge'),
+    monthLabelCredit: document.getElementById('monthLabelCredit'),
+    monthCredit: document.getElementById('monthCredit'),
+    monthLabelDebit: document.getElementById('monthLabelDebit'),
+    monthDebit: document.getElementById('monthDebit'),
 
     prevMonthBtn: document.getElementById('prevMonthBtn'),
     nextMonthBtn: document.getElementById('nextMonthBtn'),
@@ -212,10 +288,15 @@
     todayBtn: document.getElementById('todayBtn'),
     calendarGrid: document.getElementById('calendarGrid'),
 
+    selectedDateMeta: document.getElementById('selectedDateMeta'),
     selectedDateHeading: document.getElementById('selectedDateHeading'),
     selectedDayNet: document.getElementById('selectedDayNet'),
-    tabSaving: document.getElementById('tabSaving'),
-    tabExpense: document.getElementById('tabExpense'),
+    pastDateNotice: document.getElementById('pastDateNotice'),
+    entryFormWrap: document.getElementById('entryFormWrap'),
+    tabCredit: document.getElementById('tabCredit'),
+    tabDebit: document.getElementById('tabDebit'),
+    modeOnlineBtn: document.getElementById('modeOnlineBtn'),
+    modeCashBtn: document.getElementById('modeCashBtn'),
     entryForm: document.getElementById('entryForm'),
     entryAmount: document.getElementById('entryAmount'),
     entryDescription: document.getElementById('entryDescription'),
@@ -229,13 +310,13 @@
     ledgerCount: document.getElementById('ledgerCount'),
     searchInput: document.getElementById('searchInput'),
     filterType: document.getElementById('filterType'),
+    filterMode: document.getElementById('filterMode'),
     filterScope: document.getElementById('filterScope'),
     ledgerList: document.getElementById('ledgerList'),
 
     settingsModal: document.getElementById('settingsModal'),
     closeSettingsBtn: document.getElementById('closeSettingsBtn'),
     currencySelect: document.getElementById('currencySelect'),
-    monthlyGoalInput: document.getElementById('monthlyGoalInput'),
     saveSettingsBtn: document.getElementById('saveSettingsBtn'),
     exportJsonBtn: document.getElementById('exportJsonBtn'),
     importJsonBtn: document.getElementById('importJsonBtn'),
@@ -265,7 +346,7 @@
   function applyTheme(mode) {
     const resolved = resolveTheme(mode);
     document.documentElement.dataset.theme = resolved;
-    el.themeColorMeta.setAttribute('content', THEME_META_COLORS[resolved] || '#2563eb');
+    el.themeColorMeta.setAttribute('content', THEME_META_COLORS[resolved] || '#16a34a');
     el.themeSelect.value = mode;
   }
 
@@ -282,12 +363,26 @@
     }
   }
 
-  // Re-evaluate time-based auto theme every minute
+  function checkDayRollover() {
+    const currentToday = getTodayKey();
+    if (currentToday !== lastKnownToday) {
+      lastKnownToday = currentToday;
+      exitEditMode();
+      renderAll();
+    }
+  }
+
   setInterval(() => {
     if (state.settings.theme === 'auto-time') {
       applyTheme('auto-time');
     }
-  }, 60000);
+    checkDayRollover();
+  }, 30000);
+
+  window.addEventListener('focus', checkDayRollover);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkDayRollover();
+  });
 
   // ===== Compact Mode =====
   function applyCompactMode(enabled) {
@@ -304,47 +399,61 @@
   function computeAggregates() {
     const monthKey = getDisplayedMonthKey();
     let allTimeCents = 0;
+    let onlineCents = 0;
+    let cashCents = 0;
+    let untaggedCents = 0;
+    let hasUntagged = false;
     let tillSelectedCents = 0;
-    let monthSavedCents = 0;
-    let monthSpentCents = 0;
-    const savingDaysInMonth = new Set();
+    let monthCreditCents = 0;
+    let monthDebitCents = 0;
+    const activeDaysInMonth = new Set();
     const byDate = new Map();
 
     for (const entry of state.entries) {
       const cents = toCents(entry.amount);
-      const signed = entry.type === 'saving' ? cents : -cents;
+      const signed = entry.type === 'credit' ? cents : -cents;
       allTimeCents += signed;
+
+      if (entry.mode === 'online') onlineCents += signed;
+      else if (entry.mode === 'cash') cashCents += signed;
+      else {
+        untaggedCents += signed;
+        hasUntagged = true;
+      }
 
       if (entry.date <= state.selectedDate) {
         tillSelectedCents += signed;
       }
 
       if (getMonthKey(entry.date) === monthKey) {
-        if (entry.type === 'saving') {
-          monthSavedCents += cents;
-          savingDaysInMonth.add(entry.date);
+        activeDaysInMonth.add(entry.date);
+        if (entry.type === 'credit') {
+          monthCreditCents += cents;
         } else {
-          monthSpentCents += cents;
+          monthDebitCents += cents;
         }
       }
 
       if (!byDate.has(entry.date)) {
-        byDate.set(entry.date, { netCents: 0, hasSaving: false, hasExpense: false, items: [] });
+        byDate.set(entry.date, { netCents: 0, hasCredit: false, hasDebit: false, items: [] });
       }
       const bucket = byDate.get(entry.date);
       bucket.netCents += signed;
-      if (entry.type === 'saving') bucket.hasSaving = true;
-      else bucket.hasExpense = true;
+      if (entry.type === 'credit') bucket.hasCredit = true;
+      else bucket.hasDebit = true;
       bucket.items.push(entry);
     }
 
     return {
       allTime: fromCents(allTimeCents),
+      online: fromCents(onlineCents),
+      cash: fromCents(cashCents),
+      untagged: fromCents(untaggedCents),
+      hasUntagged,
       tillSelected: fromCents(tillSelectedCents),
-      monthSaved: fromCents(monthSavedCents),
-      monthSpent: fromCents(monthSpentCents),
-      monthNet: fromCents(monthSavedCents - monthSpentCents),
-      savingDaysCount: savingDaysInMonth.size,
+      monthCredit: fromCents(monthCreditCents),
+      monthDebit: fromCents(monthDebitCents),
+      activeDaysCount: activeDaysInMonth.size,
       byDate
     };
   }
@@ -358,41 +467,43 @@
 
   function renderSummary(agg) {
     el.allTimeTotal.textContent = formatMoney(agg.allTime);
-    el.allTimeTotal.classList.toggle('text-expense', agg.allTime < 0);
+    el.allTimeTotal.classList.toggle('text-debit', agg.allTime < 0);
+
+    el.onlineBalanceChip.textContent = `Online: ${formatMoney(agg.online)}`;
+    el.cashBalanceChip.textContent = `Cash: ${formatMoney(agg.cash)}`;
+    el.untaggedBalanceChip.hidden = !agg.hasUntagged;
+    if (agg.hasUntagged) {
+      el.untaggedBalanceChip.textContent = `Untagged: ${formatMoney(agg.untagged)}`;
+    }
 
     const shortSelected = formatReadableDate(state.selectedDate, false);
     el.tillDateLabel.textContent = `Till ${shortSelected}: ${formatMoney(agg.tillSelected)}`;
 
     const monthShort = new Date(state.viewYear, state.viewMonth, 1).toLocaleDateString('en-IN', { month: 'short' });
-    el.savingDaysBadge.textContent =
-      agg.savingDaysCount === 1
-        ? `1 saving day in ${monthShort}`
-        : `${agg.savingDaysCount} saving days in ${monthShort}`;
+    el.activeDaysBadge.textContent =
+      agg.activeDaysCount === 1
+        ? `1 active day in ${monthShort}`
+        : `${agg.activeDaysCount} active days in ${monthShort}`;
 
-    el.monthLabelSaved.textContent = `Saved (${monthShort})`;
-    el.monthLabelSpent.textContent = `Spent (${monthShort})`;
-    el.monthSaved.textContent = formatMoney(agg.monthSaved);
-    el.monthSpent.textContent = formatMoney(agg.monthSpent);
-
-    const goal = state.settings.monthlyGoal;
-    if (goal > 0) {
-      const pct = Math.max(0, Math.min(100, Math.round((agg.monthNet / goal) * 100)));
-      el.goalText.textContent = `${formatMoney(agg.monthNet)} / ${formatMoney(goal)} (${pct}%)`;
-      el.goalProgressBar.style.width = `${pct}%`;
-      el.goalProgressBar.style.background = agg.monthNet >= 0 ? 'var(--saving)' : 'var(--expense)';
-    } else {
-      el.goalText.textContent = 'No goal set';
-      el.goalProgressBar.style.width = '0%';
-    }
+    el.monthLabelCredit.textContent = `Credited (${monthShort})`;
+    el.monthLabelDebit.textContent = `Debited (${monthShort})`;
+    el.monthCredit.textContent = formatMoney(agg.monthCredit);
+    el.monthDebit.textContent = formatMoney(agg.monthDebit);
   }
 
   function renderCalendar(agg) {
+    const currentToday = getTodayKey();
+    const now = new Date();
+    const isCurrentMonthOrLater =
+      state.viewYear > now.getFullYear() ||
+      (state.viewYear === now.getFullYear() && state.viewMonth >= now.getMonth());
+
     el.monthYearHeading.textContent = formatMonthYear(state.viewYear, state.viewMonth);
+    el.nextMonthBtn.disabled = isCurrentMonthOrLater;
     el.calendarGrid.innerHTML = '';
 
     const firstDayIndex = new Date(state.viewYear, state.viewMonth, 1).getDay();
     const daysInMonth = new Date(state.viewYear, state.viewMonth + 1, 0).getDate();
-
     const fragment = document.createDocumentFragment();
 
     for (let i = 0; i < firstDayIndex; i += 1) {
@@ -404,23 +515,41 @@
 
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dateKey = `${state.viewYear}-${String(state.viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isToday = dateKey === currentToday;
+      const isFuture = dateKey > currentToday;
+      const isPast = dateKey < currentToday;
       const bucket = agg.byDate.get(dateKey);
 
       const cell = document.createElement('button');
       cell.type = 'button';
       cell.className = 'day-cell';
-      if (dateKey === todayKey) cell.classList.add('is-today');
-      if (dateKey === state.selectedDate) cell.classList.add('is-selected');
+      if (isToday) cell.classList.add('is-today');
+      else if (isPast) cell.classList.add('is-past');
+      else if (isFuture) cell.classList.add('is-future');
+
+      if (!isFuture && dateKey === state.selectedDate) {
+        cell.classList.add('is-selected');
+      }
+
       cell.dataset.date = dateKey;
 
       let ariaLabel = formatReadableDate(dateKey, true);
-      if (bucket) {
-        const netVal = fromCents(bucket.netCents);
-        ariaLabel += `, Net ${formatMoney(netVal, state.settings.currency, true)}`;
-        cell.title = `${formatReadableDate(dateKey, false)} · Net: ${formatMoney(netVal, state.settings.currency, true)}`;
+      if (isFuture) {
+        cell.disabled = true;
+        cell.setAttribute('aria-disabled', 'true');
+        ariaLabel += ' (upcoming date, locked)';
+        cell.title = 'Upcoming dates cannot be selected';
+      } else {
+        if (isToday) ariaLabel += ' (today, editable)';
+        else ariaLabel += ' (past date, view only)';
+        if (bucket) {
+          const netVal = fromCents(bucket.netCents);
+          ariaLabel += `, Net ${formatMoney(netVal, state.settings.currency, true)}`;
+          cell.title = `${formatReadableDate(dateKey, false)} · Net: ${formatMoney(netVal, state.settings.currency, true)}${isPast ? ' (view only)' : ''}`;
+        }
+        cell.setAttribute('aria-pressed', String(dateKey === state.selectedDate));
       }
       cell.setAttribute('aria-label', ariaLabel);
-      cell.setAttribute('aria-pressed', String(dateKey === state.selectedDate));
 
       const top = document.createElement('div');
       top.className = 'day-top';
@@ -430,24 +559,24 @@
       num.textContent = String(day);
       top.appendChild(num);
 
-      if (bucket) {
+      if (bucket && !isFuture) {
         const dots = document.createElement('span');
         dots.className = 'day-dots';
-        if (bucket.hasSaving) {
+        if (bucket.hasCredit) {
           const d = document.createElement('span');
-          d.className = 'dot saving';
+          d.className = 'dot credit';
           dots.appendChild(d);
         }
-        if (bucket.hasExpense) {
+        if (bucket.hasDebit) {
           const d = document.createElement('span');
-          d.className = 'dot expense';
+          d.className = 'dot debit';
           dots.appendChild(d);
         }
         top.appendChild(dots);
       }
       cell.appendChild(top);
 
-      if (bucket) {
+      if (bucket && !isFuture) {
         const netVal = fromCents(bucket.netCents);
         const netEl = document.createElement('span');
         netEl.className = `day-net ${netVal > 0 ? 'pos' : netVal < 0 ? 'neg' : 'zero'}`;
@@ -455,14 +584,19 @@
         cell.appendChild(netEl);
       }
 
-      cell.addEventListener('click', () => {
-        if (state.selectedDate !== dateKey) {
-          exitEditMode();
-          state.selectedDate = dateKey;
-          renderAll();
-        }
-        el.entryAmount.focus({ preventScroll: true });
-      });
+      if (!isFuture) {
+        cell.addEventListener('click', () => {
+          if (dateKey > getTodayKey()) return;
+          if (state.selectedDate !== dateKey) {
+            exitEditMode();
+            state.selectedDate = dateKey;
+            renderAll();
+          }
+          if (dateKey === getTodayKey()) {
+            el.entryAmount.focus({ preventScroll: true });
+          }
+        });
+      }
 
       fragment.appendChild(cell);
     }
@@ -471,6 +605,7 @@
   }
 
   function buildEntryRow(entry, showDate) {
+    const isEditable = entry.date === getTodayKey();
     const li = document.createElement('li');
     li.className = 'entry-item';
 
@@ -483,38 +618,59 @@
     desc.title = entry.description;
     main.appendChild(desc);
 
-    const sub = document.createElement('div');
-    sub.className = 'entry-sub';
-    sub.textContent = showDate
-      ? `${formatReadableDate(entry.date, false)} · ${entry.type === 'saving' ? 'Saving' : 'Expense'}`
-      : entry.type === 'saving'
-        ? 'Saving'
-        : 'Expense';
-    main.appendChild(sub);
+    const metaLine = document.createElement('div');
+    metaLine.className = 'entry-meta-line';
+
+    const typePill = document.createElement('span');
+    typePill.className = `pill ${entry.type}`;
+    typePill.textContent = labelForType(entry.type);
+    metaLine.appendChild(typePill);
+
+    const modePill = document.createElement('span');
+    modePill.className = `pill ${entry.mode}`;
+    modePill.textContent = labelForMode(entry.mode);
+    metaLine.appendChild(modePill);
+
+    if (showDate) {
+      const dateSpan = document.createElement('span');
+      dateSpan.textContent = formatReadableDate(entry.date, false);
+      metaLine.appendChild(dateSpan);
+    }
+    main.appendChild(metaLine);
+
+    const timeLine = document.createElement('div');
+    timeLine.className = 'entry-time';
+    const createdLabel = formatTimestamp(entry.createdAt);
+    timeLine.textContent = entry.updatedAt
+      ? `${createdLabel} (edited ${formatTimestamp(entry.updatedAt)})`
+      : createdLabel;
+    main.appendChild(timeLine);
 
     const right = document.createElement('div');
     right.className = 'entry-right';
 
     const amt = document.createElement('span');
     amt.className = `entry-amount ${entry.type}`;
-    amt.textContent = entry.type === 'saving'
+    amt.textContent = entry.type === 'credit'
       ? `+${formatMoney(entry.amount)}`
       : `−${formatMoney(entry.amount)}`;
     right.appendChild(amt);
 
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'mini-btn';
-    editBtn.textContent = 'Edit';
-    editBtn.addEventListener('click', () => startEdit(entry));
-    right.appendChild(editBtn);
+    if (isEditable) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'mini-btn';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', () => startEdit(entry));
+      right.appendChild(editBtn);
 
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'mini-btn del';
-    delBtn.textContent = 'Del';
-    delBtn.addEventListener('click', () => deleteEntry(entry.id));
-    right.appendChild(delBtn);
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mini-btn del';
+      delBtn.textContent = 'Del';
+      delBtn.addEventListener('click', () => deleteEntry(entry.id));
+      right.appendChild(delBtn);
+    }
 
     li.appendChild(main);
     li.appendChild(right);
@@ -522,7 +678,13 @@
   }
 
   function renderDayPanel(agg) {
+    const isTodaySelected = state.selectedDate === getTodayKey();
+    el.selectedDateMeta.textContent = isTodaySelected ? "Today (Editable)" : 'Past Date (Read-Only)';
     el.selectedDateHeading.textContent = formatReadableDate(state.selectedDate, true);
+
+    el.entryFormWrap.hidden = !isTodaySelected;
+    el.pastDateNotice.hidden = isTodaySelected;
+
     const bucket = agg.byDate.get(state.selectedDate);
     const dayNet = bucket ? fromCents(bucket.netCents) : 0;
 
@@ -533,13 +695,15 @@
       ? [...bucket.items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       : [];
 
-    el.dayEntryCount.textContent = items.length === 1 ? '1 entry' : `${items.length} entries`;
+    el.dayEntryCount.textContent = items.length === 1 ? '1 transaction' : `${items.length} transactions`;
     el.dayEntriesList.innerHTML = '';
 
     if (items.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty-state';
-      empty.textContent = 'No entries recorded for this date yet.';
+      empty.textContent = isTodaySelected
+        ? 'No transactions recorded for today yet.'
+        : 'No transactions were made on this date.';
       el.dayEntriesList.appendChild(empty);
       return;
     }
@@ -552,6 +716,7 @@
   function renderLedger() {
     const query = el.searchInput.value.trim().toLowerCase();
     const typeFilter = el.filterType.value;
+    const modeFilter = el.filterMode.value;
     const scope = el.filterScope.value;
     const monthKey = getDisplayedMonthKey();
 
@@ -559,6 +724,7 @@
       .filter((entry) => {
         if (scope === 'month' && getMonthKey(entry.date) !== monthKey) return false;
         if (typeFilter !== 'all' && entry.type !== typeFilter) return false;
+        if (modeFilter !== 'all' && entry.mode !== modeFilter) return false;
         if (query && !entry.description.toLowerCase().includes(query)) return false;
         return true;
       })
@@ -584,27 +750,33 @@
   }
 
   function renderFormMode() {
-    const isSaving = state.entryType === 'saving';
-    el.tabSaving.classList.toggle('is-active', isSaving);
-    el.tabSaving.setAttribute('aria-selected', String(isSaving));
-    el.tabExpense.classList.toggle('is-active', !isSaving);
-    el.tabExpense.setAttribute('aria-selected', String(!isSaving));
+    const isCredit = state.entryType === 'credit';
+    el.tabCredit.classList.toggle('is-active', isCredit);
+    el.tabCredit.setAttribute('aria-selected', String(isCredit));
+    el.tabDebit.classList.toggle('is-active', !isCredit);
+    el.tabDebit.setAttribute('aria-selected', String(!isCredit));
 
-    el.descLabel.textContent = isSaving ? 'Note (optional)' : 'Used for (required)';
-    el.entryDescription.placeholder = isSaving
-      ? 'e.g., Allowance, Freelance, Bonus'
-      : 'e.g., Books, Bus pass, Snacks';
+    const isOnline = state.entryMode === 'online';
+    el.modeOnlineBtn.classList.toggle('is-active', isOnline);
+    el.modeOnlineBtn.setAttribute('aria-pressed', String(isOnline));
+    el.modeCashBtn.classList.toggle('is-active', !isOnline);
+    el.modeCashBtn.setAttribute('aria-pressed', String(!isOnline));
+
+    el.descLabel.textContent = isCredit ? 'Note (optional)' : 'Used for (required)';
+    el.entryDescription.placeholder = isCredit
+      ? 'e.g., Allowance, Freelance, Refund'
+      : 'e.g., Groceries, Bus pass, Snacks';
 
     if (state.editingId) {
-      el.submitEntryBtn.textContent = 'Update Entry';
+      el.submitEntryBtn.textContent = 'Update Transaction';
       el.cancelEditBtn.hidden = false;
     } else {
-      el.submitEntryBtn.textContent = isSaving ? 'Save Amount' : 'Deduct Expense';
+      el.submitEntryBtn.textContent = isCredit ? 'Add Credit' : 'Add Debit';
       el.cancelEditBtn.hidden = true;
     }
 
-    el.submitEntryBtn.classList.toggle('btn-primary', isSaving);
-    el.submitEntryBtn.classList.toggle('btn-expense-submit', !isSaving);
+    el.submitEntryBtn.classList.toggle('btn-primary', isCredit);
+    el.submitEntryBtn.classList.toggle('btn-debit-submit', !isCredit);
   }
 
   function renderAll() {
@@ -629,12 +801,17 @@
   }
 
   function startEdit(entry) {
+    if (entry.date !== getTodayKey()) {
+      showToast('Past transactions cannot be edited.');
+      return;
+    }
     state.editingId = entry.id;
     state.selectedDate = entry.date;
     const dt = parseDateKey(entry.date);
     state.viewYear = dt.getFullYear();
     state.viewMonth = dt.getMonth();
     state.entryType = entry.type;
+    state.entryMode = entry.mode === 'cash' ? 'cash' : 'online';
 
     el.entryAmount.value = String(entry.amount);
     el.entryDescription.value = entry.description;
@@ -654,6 +831,10 @@
   function deleteEntry(id) {
     const idx = state.entries.findIndex((e) => e.id === id);
     if (idx === -1) return;
+    if (state.entries[idx].date !== getTodayKey()) {
+      showToast('Past transactions cannot be modified.');
+      return;
+    }
     const [removed] = state.entries.splice(idx, 1);
     if (state.editingId === id) {
       exitEditMode();
@@ -709,30 +890,36 @@
 
   function exportJson() {
     const payload = {
-      version: 1,
+      app: 'GallaPette',
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       entries: state.entries
     };
     triggerDownload(
       JSON.stringify(payload, null, 2),
-      `savings-backup-${todayKey}.json`,
+      `gallapette-backup-${getTodayKey()}.json`,
       'application/json'
     );
     showToast('JSON backup downloaded.');
   }
 
   function exportCsv() {
-    const header = ['Date', 'Type', 'Amount', 'Description'].join(',');
+    const header = ['Date', 'Timestamp', 'Type', 'Mode', 'Amount', 'Description'].join(',');
     const rows = [...state.entries]
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      })
       .map((entry) => [
         csvCell(entry.date),
-        csvCell(entry.type),
+        csvCell(formatTimestamp(entry.createdAt)),
+        csvCell(labelForType(entry.type)),
+        csvCell(labelForMode(entry.mode)),
         String(entry.amount),
         csvCell(entry.description)
       ].join(','));
-    triggerDownload([header, ...rows].join('\n'), `savings-ledger-${todayKey}.csv`, 'text/csv;charset=utf-8');
+    triggerDownload([header, ...rows].join('\n'), `gallapette-ledger-${getTodayKey()}.csv`, 'text/csv;charset=utf-8');
     showToast('CSV ledger downloaded.');
   }
 
@@ -750,25 +937,18 @@
       let added = 0;
       let skipped = 0;
 
-      for (const item of rawEntries) {
-        if (!validateEntry(item)) {
+      for (const raw of rawEntries) {
+        const entry = normalizeEntry(raw);
+        if (!entry) {
           skipped += 1;
           continue;
         }
-        const id = typeof item.id === 'string' && item.id ? item.id : generateId();
-        if (existingIds.has(id)) {
+        if (existingIds.has(entry.id)) {
           skipped += 1;
           continue;
         }
-        state.entries.push({
-          id,
-          date: item.date,
-          type: item.type,
-          amount: fromCents(toCents(item.amount)),
-          description: item.description.trim().slice(0, 120) || (item.type === 'saving' ? 'Saving' : 'Expense'),
-          createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : Date.now()
-        });
-        existingIds.add(id);
+        state.entries.push(entry);
+        existingIds.add(entry.id);
         added += 1;
       }
 
@@ -803,6 +983,13 @@
   });
 
   el.nextMonthBtn.addEventListener('click', () => {
+    const now = new Date();
+    if (
+      state.viewYear > now.getFullYear() ||
+      (state.viewYear === now.getFullYear() && state.viewMonth >= now.getMonth())
+    ) {
+      return;
+    }
     state.viewMonth += 1;
     if (state.viewMonth > 11) {
       state.viewMonth = 0;
@@ -820,9 +1007,17 @@
     renderAll();
   });
 
-  [el.tabSaving, el.tabExpense].forEach((tab) => {
+  [el.tabCredit, el.tabDebit].forEach((tab) => {
     tab.addEventListener('click', () => {
       state.entryType = tab.dataset.type;
+      clearFormError();
+      renderFormMode();
+    });
+  });
+
+  [el.modeOnlineBtn, el.modeCashBtn].forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.entryMode = btn.dataset.mode;
       clearFormError();
       renderFormMode();
     });
@@ -839,9 +1034,21 @@
     });
   });
 
+  el.entryAmount.addEventListener('input', () => {
+    sanitizeAmountInput(el.entryAmount);
+    clearFormError();
+  });
+
   el.entryForm.addEventListener('submit', (event) => {
     event.preventDefault();
     clearFormError();
+
+    const currentToday = getTodayKey();
+    if (state.selectedDate !== currentToday) {
+      showFormError('Transactions can only be added or edited on today’s date.');
+      renderAll();
+      return;
+    }
 
     const amountNum = Number(el.entryAmount.value.trim());
     if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > 1000000000) {
@@ -853,37 +1060,44 @@
     const cleanAmount = fromCents(toCents(amountNum));
     let description = el.entryDescription.value.trim();
 
-    if (state.entryType === 'expense' && !description) {
-      showFormError('Please enter what this expense was used for.');
+    if (state.entryType === 'debit' && !description) {
+      showFormError('Please enter what this debit was used for.');
       el.entryDescription.focus();
       return;
     }
 
-    if (state.entryType === 'saving' && !description) {
-      description = 'Saving';
+    if (state.entryType === 'credit' && !description) {
+      description = 'Credit';
     }
 
     if (state.editingId) {
       const target = state.entries.find((e) => e.id === state.editingId);
-      if (target) {
-        target.type = state.entryType;
-        target.amount = cleanAmount;
-        target.description = description;
-        saveEntries();
+      if (!target || target.date !== currentToday) {
+        showFormError('Only today’s transactions can be edited.');
         exitEditMode();
-        renderAll();
-        showToast('Entry updated.');
         return;
       }
+      target.type = state.entryType;
+      target.mode = state.entryMode;
+      target.amount = cleanAmount;
+      target.description = description;
+      target.updatedAt = Date.now();
+      saveEntries();
+      exitEditMode();
+      renderAll();
+      showToast('Transaction updated.');
+      return;
     }
 
     state.entries.push({
       id: generateId(),
-      date: state.selectedDate,
+      date: currentToday,
       type: state.entryType,
+      mode: state.entryMode,
       amount: cleanAmount,
       description,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      updatedAt: null
     });
 
     saveEntries();
@@ -891,9 +1105,7 @@
     el.entryDescription.value = '';
     renderAll();
     showToast(
-      state.entryType === 'saving'
-        ? `Added ${formatMoney(cleanAmount)} saving.`
-        : `Deducted ${formatMoney(cleanAmount)} expense.`
+      `Added ${formatMoney(cleanAmount)} ${labelForType(state.entryType)} (${labelForMode(state.entryMode)}).`
     );
   });
 
@@ -901,18 +1113,17 @@
 
   el.searchInput.addEventListener('input', renderLedger);
   el.filterType.addEventListener('change', renderLedger);
+  el.filterMode.addEventListener('change', renderLedger);
   el.filterScope.addEventListener('change', renderLedger);
 
   // Settings modal
   function openSettings() {
     el.currencySelect.value = state.settings.currency;
-    el.monthlyGoalInput.value = state.settings.monthlyGoal > 0 ? String(state.settings.monthlyGoal) : '';
     resetConfirmBtn();
     el.settingsModal.showModal();
   }
 
   el.settingsBtn.addEventListener('click', openSettings);
-  el.editGoalBtn.addEventListener('click', openSettings);
   el.closeSettingsBtn.addEventListener('click', () => el.settingsModal.close());
 
   el.settingsModal.addEventListener('click', (event) => {
@@ -923,8 +1134,6 @@
 
   el.saveSettingsBtn.addEventListener('click', () => {
     state.settings.currency = el.currencySelect.value;
-    const rawGoal = Number(el.monthlyGoalInput.value.trim());
-    state.settings.monthlyGoal = Number.isFinite(rawGoal) && rawGoal > 0 ? fromCents(toCents(rawGoal)) : 0;
     saveSettings();
     renderAll();
     el.settingsModal.close();

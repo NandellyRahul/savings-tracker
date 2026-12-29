@@ -1,12 +1,12 @@
 {
-  "name": "Monthly Savings Tracker",
-  "short_name": "Savings",
-  "description": "Offline-capable desktop calendar tracker for daily savings and expenses.",
+  "name": "GallaPette",
+  "short_name": "GallaPette",
+  "description": "Offline-capable desktop calendar tracker for daily credit, debit, online, and cash balances.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0f172a",
-  "theme_color": "#2563eb",
+  "theme_color": "#16a34a",
   "orientation": "any",
   "icons": [
     {
