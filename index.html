@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Offline-capable desktop calendar tracker for daily savings and expenses." />
+  <meta name="theme-color" content="#2563eb" id="themeColorMeta" />
+  <title>Monthly Savings Tracker</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('mst_settings_v1');
+        var settings = raw ? JSON.parse(raw) : {};
+        var mode = settings.theme || 'auto-system';
+        var resolved = mode;
+        if (mode === 'auto-system') {
+          resolved = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light';
+        } else if (mode === 'auto-time') {
+          var hour = new Date().getHours();
+          resolved = hour >= 6 && hour < 18 ? 'light' : 'dark';
+        }
+        document.documentElement.dataset.theme = resolved;
+        if (settings.compact) {
+          document.documentElement.classList.add('is-compact');
+        }
+      } catch (err) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="32" height="32" />
+        <div class="brand-text">
+          <h1>Monthly Savings Tracker</h1>
+          <span class="offline-badge" id="offlineBadge" hidden>Offline mode</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost" id="compactToggleBtn" aria-pressed="false" title="Toggle compact desktop widget view">
+          Compact
+        </button>
+
+        <label class="theme-control" aria-label="Select theme">
+          <select id="themeSelect" aria-label="Theme selection">
+            <option value="auto-system">Auto (Windows)</option>
+            <option value="auto-time">Auto (Day/Night)</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="forest">Forest</option>
+            <option value="midnight">Midnight</option>
+            <option value="sunset">Sunset</option>
+          </select>
+        </label>
+
+        <button type="button" class="btn btn-ghost" id="settingsBtn" title="Settings and backups">
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <!-- Summary Bar -->
+    <section class="summary-grid" aria-label="Savings summary">
+      <div class="card hero-card">
+        <div class="card-label">Total Saved Balance (All-Time)</div>
+        <div class="hero-value" id="allTimeTotal">₹0</div>
+        <div class="hero-meta">
+          <span id="tillDateLabel">Till today: ₹0</span>
+          <span class="dot-sep" aria-hidden="true">•</span>
+          <span id="savingDaysBadge">0 saving days this month</span>
+        </div>
+      </div>
+
+      <div class="card stat-card secondary-stat">
+        <div class="card-label" id="monthLabelSaved">Saved This Month</div>
+        <div class="stat-value text-saving" id="monthSaved">₹0</div>
+      </div>
+
+      <div class="card stat-card secondary-stat">
+        <div class="card-label" id="monthLabelSpent">Spent This Month</div>
+        <div class="stat-value text-expense" id="monthSpent">₹0</div>
+      </div>
+
+      <div class="card stat-card goal-card secondary-stat">
+        <div class="goal-header">
+          <span class="card-label">Monthly Goal</span>
+          <button type="button" class="link-btn" id="editGoalBtn">Set</button>
+        </div>
+        <div class="goal-text" id="goalText">No goal set</div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill" id="goalProgressBar"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Calendar + Entry Workspace -->
+    <main class="workspace-grid">
+      <section class="card calendar-card" aria-label="Savings calendar">
+        <div class="calendar-header">
+          <button type="button" class="icon-btn" id="prevMonthBtn" aria-label="Previous month">‹</button>
+          <div class="calendar-title-wrap">
+            <h2 id="monthYearHeading">December 2026</h2>
+            <button type="button" class="link-btn" id="todayBtn">Today</button>
+          </div>
+          <button type="button" class="icon-btn" id="nextMonthBtn" aria-label="Next month">›</button>
+        </div>
+
+        <div class="weekdays" aria-hidden="true">
+          <span>Sun</span>
+          <span>Mon</span>
+          <span>Tue</span>
+          <span>Wed</span>
+          <span>Thu</span>
+          <span>Fri</span>
+          <span>Sat</span>
+        </div>
+
+        <div class="calendar-grid" id="calendarGrid" role="grid" aria-label="Select a date"></div>
+
+        <div class="calendar-legend" aria-hidden="true">
+          <span><i class="legend-dot saving"></i> Saving</span>
+          <span><i class="legend-dot expense"></i> Expense</span>
+          <span><i class="legend-ring"></i> Selected</span>
+        </div>
+      </section>
+
+      <section class="card day-panel" id="dayPanel" aria-label="Selected date entries">
+        <div class="day-panel-header">
+          <div>
+            <div class="card-label">Selected Date</div>
+            <h2 id="selectedDateHeading">—</h2>
+          </div>
+          <span class="day-net-pill" id="selectedDayNet">₹0</span>
+        </div>
+
+        <div class="segmented-tabs" role="tablist" aria-label="Entry type">
+          <button type="button" class="seg-tab is-active" id="tabSaving" role="tab" aria-selected="true" data-type="saving">
+            + Add Saving
+          </button>
+          <button type="button" class="seg-tab" id="tabExpense" role="tab" aria-selected="false" data-type="expense">
+            − Deduct Expense
+          </button>
+        </div>
+
+        <form id="entryForm" class="entry-form" novalidate>
+          <div class="field">
+            <label for="entryAmount">Amount (<span class="currency-label">₹</span>)</label>
+            <input
+              type="number"
+              id="entryAmount"
+              inputmode="decimal"
+              min="0.01"
+              step="0.01"
+              placeholder="0"
+              required
+            />
+          </div>
+
+          <div class="preset-row" aria-label="Quick add amounts">
+            <button type="button" class="preset-chip" data-preset="100">+100</button>
+            <button type="button" class="preset-chip" data-preset="200">+200</button>
+            <button type="button" class="preset-chip" data-preset="500">+500</button>
+            <button type="button" class="preset-chip" data-preset="1000">+1000</button>
+          </div>
+
+          <div class="field">
+            <label for="entryDescription" id="descLabel">Note (optional)</label>
+            <input
+              type="text"
+              id="entryDescription"
+              maxlength="120"
+              placeholder="e.g., Allowance, Freelance, Bonus"
+            />
+          </div>
+
+          <p class="form-error" id="formError" role="alert" hidden></p>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="submitEntryBtn">Save Amount</button>
+            <button type="button" class="btn btn-ghost" id="cancelEditBtn" hidden>Cancel</button>
+          </div>
+        </form>
+
+        <div class="day-entries">
+          <div class="sub-header">
+            <h3>Entries on this date</h3>
+            <span class="muted-count" id="dayEntryCount">0</span>
+          </div>
+          <ul class="entry-list" id="dayEntriesList"></ul>
+        </div>
+      </section>
+    </main>
+
+    <!-- Transaction History -->
+    <section class="card ledger-section" id="ledgerSection" aria-label="Transaction history">
+      <div class="ledger-header">
+        <div class="ledger-title">
+          <h2>Transaction History</h2>
+          <span class="muted-count" id="ledgerCount">0 records</span>
+        </div>
+
+        <div class="ledger-filters">
+          <input type="search" id="searchInput" placeholder="Search description..." aria-label="Search transactions" />
+          <select id="filterType" aria-label="Filter by entry type">
+            <option value="all">All types</option>
+            <option value="saving">Savings only</option>
+            <option value="expense">Expenses only</option>
+          </select>
+          <select id="filterScope" aria-label="Filter by time period">
+            <option value="month">Displayed month</option>
+            <option value="all">All time</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ledger-list-wrap">
+        <ul class="ledger-list" id="ledgerList"></ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- Settings & Backup Modal -->
+  <dialog id="settingsModal" class="modal" aria-labelledby="settingsTitle">
+    <div class="modal-inner">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Settings &amp; Data Backup</h2>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Close settings">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field">
+          <label for="currencySelect">Currency Symbol</label>
+          <select id="currencySelect">
+            <option value="₹">₹ — Indian Rupee (INR)</option>
+            <option value="$">$ — US Dollar (USD)</option>
+            <option value="€">€ — Euro (EUR)</option>
+            <option value="£">£ — British Pound (GBP)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="monthlyGoalInput">Monthly Net Saving Goal (<span class="currency-label">₹</span>)</label>
+          <input type="number" id="monthlyGoalInput" min="0" step="100" placeholder="e.g., 5000 (0 disables goal)" />
+        </div>
+
+        <button type="button" class="btn btn-primary full-width" id="saveSettingsBtn">Save Settings</button>
+
+        <hr class="divider" />
+
+        <div class="backup-section">
+          <h3>Local Backup</h3>
+          <p class="hint">
+            All records stay stored privately in this browser profile on your laptop. Export a JSON backup periodically so you can restore your data anytime.
+          </p>
+          <div class="backup-buttons">
+            <button type="button" class="btn btn-ghost" id="exportJsonBtn">Export JSON</button>
+            <button type="button" class="btn btn-ghost" id="importJsonBtn">Import JSON</button>
+            <button type="button" class="btn btn-ghost" id="exportCsvBtn">Export CSV</button>
+            <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+          </div>
+          <p class="hint small">Import safely merges records without duplicating existing entries.</p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="danger-zone">
+          <button type="button" class="btn btn-danger-outline full-width" id="clearAllBtn">Reset All Data</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toastMessage"></span>
+    <button type="button" class="toast-undo" id="toastUndoBtn" hidden>Undo</button>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

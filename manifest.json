@@ -1,0 +1,19 @@
+{
+  "name": "Monthly Savings Tracker",
+  "short_name": "Savings",
+  "description": "Offline-capable desktop calendar tracker for daily savings and expenses.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
