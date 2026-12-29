@@ -454,6 +454,11 @@ input:focus {
   display: grid;
   grid-template-columns: 1.45fr 1fr;
   gap: 16px;
+  align-items: stretch;
+}
+
+/* Keep the panel compact when viewing read-only past dates */
+.workspace-grid:has(#entryFormWrap[hidden]) {
   align-items: start;
 }
 
@@ -704,6 +709,7 @@ input:focus {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex: 1;
 }
 
 .segmented-tabs {
@@ -775,6 +781,7 @@ input:focus {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1;
 }
 
 .field {
@@ -819,11 +826,22 @@ input:focus {
 .form-actions {
   display: flex;
   gap: 8px;
+  margin-top: auto;
 }
 
 .form-actions .btn-primary,
 .form-actions .btn-debit-submit {
   flex: 1;
+}
+
+/* Full-width card for selected date transactions */
+.day-entries-card {
+  grid-column: 1 / -1;
+}
+
+.day-entries-card .entry-list {
+  max-height: 280px;
+  overflow-y: auto;
 }
 
 /* Entry Rows & Badges */
@@ -1192,4 +1210,20 @@ html.is-compact .day-net {
     width: 100%;
     justify-content: flex-end;
   }
+}
+
+/* ===== Hide Scrollbars ===== */
+html,
+body,
+.entry-list,
+.ledger-list-wrap {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+.entry-list::-webkit-scrollbar,
+.ledger-list-wrap::-webkit-scrollbar {
+  display: none;
 }

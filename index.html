@@ -128,7 +128,7 @@
         </div>
       </section>
 
-      <section class="card day-panel" id="dayPanel" aria-label="Selected date transactions">
+      <section class="card day-panel" id="dayPanel" aria-label="Selected date entry">
         <div class="day-panel-header">
           <div>
             <div class="card-label" id="selectedDateMeta">Today</div>
@@ -203,14 +203,15 @@
             </div>
           </form>
         </div>
+      </section>
 
-        <div class="day-entries">
-          <div class="sub-header">
-            <h3>Transactions on this date</h3>
-            <span class="muted-count" id="dayEntryCount">0</span>
-          </div>
-          <ul class="entry-list" id="dayEntriesList"></ul>
+      <!-- Full-width card for selected date transactions -->
+      <section class="card day-entries-card" aria-label="Transactions on this date">
+        <div class="sub-header">
+          <h3>Transactions on this date</h3>
+          <span class="muted-count" id="dayEntryCount">0</span>
         </div>
+        <ul class="entry-list" id="dayEntriesList"></ul>
       </section>
     </main>
 
